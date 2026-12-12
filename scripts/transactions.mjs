@@ -1,7 +1,8 @@
 import { MODULE_ID, SOCKET, t } from "./config.mjs";
 import { addTo, coinsText, getPurse, payFrom, setPurse } from "./currency.mjs";
 import {
-  findWareByName, getShop, giveItem, getQuantity, isOutsideHours, sellPrice, takeItem, updateShop
+  customerLevel, findWareByName, getShop, giveItem, getQuantity, isOutsideHours, levelName, sellPrice, takeItem,
+  updateShop, wareNeeds, warePrice, wareUnlocked
 } from "./store.mjs";
 import { recordHistory } from "./history.mjs";
 import { characterIdOf, linkOf, sendItemToInventory, sendProblem } from "./dogmaliter.mjs";
@@ -181,8 +182,13 @@ async function buy(shop, {wareId, actorUuid}, qty, user) {
   const ware = shop.wares.find(w => w.id === wareId);
   if ( !ware || (!ware.enabled && !user.isGM) ) return {ok: false, message: t("Error.NoWare")};
   if ( !ware.infinite && (ware.quantity < qty) ) return {ok: false, message: t("Error.OutOfStock", {item: ware.name})};
+  // The customer's merchant level: what is open to them, and at what price.
+  const standing = customerLevel(shop, actor);
+  if ( !wareUnlocked(shop, ware, standing) && !user.isGM ) {
+    return {ok: false, message: t("Levels.Error.Locked", {item: ware.name, level: levelName(shop, wareNeeds(shop, ware))})};
+  }
 
-  const cost = ware.price * qty;
+  const cost = warePrice(shop, ware, standing) * qty;
   const purse = payFrom(getPurse(actor), cost);
   if ( !purse ) return {ok: false, message: t("Error.TooPoor", {actor: actor.name, item: ware.name})};
 
@@ -208,7 +214,7 @@ async function sell(shop, {itemUuid}, qty, user) {
     return {ok: false, message: t("Error.NotOwner")};
   }
   if ( isInactive(item) ) return {ok: false, message: t("Pull.Error.InactiveSell", {item: item.name})};
-  const price = sellPrice(shop, item);
+  const price = sellPrice(shop, item, customerLevel(shop, actor));
   if ( price === null ) return {ok: false, message: t("Error.WontBuy", {shop: shop.name, item: item.name})};
   if ( getQuantity(item) < qty ) return {ok: false, message: t("Error.Quantity")};
 

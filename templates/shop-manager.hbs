@@ -20,6 +20,9 @@
   <button type="button" class="{{#if (eq tab 'buys')}}active{{/if}}" data-action="shopTab" data-tab="buys">
     <i class="fa-solid fa-hand-holding-dollar"></i> {{localize "DLSHOP.TabWants"}} <span class="count">{{wants.length}}</span>
   </button>
+  <button type="button" class="{{#if (eq tab 'levels')}}active{{/if}}" data-action="shopTab" data-tab="levels">
+    <i class="fa-solid fa-handshake"></i> {{localize "DLSHOP.Levels.Tab"}} <span class="count">{{levels.length}}</span>
+  </button>
   <button type="button" class="{{#if (eq tab 'history')}}active{{/if}}" data-action="shopTab" data-tab="history">
     <i class="fa-solid fa-clock-rotate-left"></i> {{localize "DLSHOP.TabHistory"}} <span class="count">{{history.length}}</span>
   </button>
@@ -132,6 +135,7 @@
         <span>{{localize "DLSHOP.Enabled"}}</span>
         <span>{{localize "DLSHOP.Badge"}}</span>
         <span>{{localize "DLSHOP.Rank"}}</span>
+        <span data-tooltip="DLSHOP.Levels.MinLevelHint">{{localize "DLSHOP.Levels.MinLevel"}}</span>
         <span></span>
       </div>
       {{#each wares}}
@@ -151,7 +155,14 @@
         <input type="checkbox" name="wares.{{id}}.enabled" {{checked enabled}}>
         <input type="text" name="wares.{{id}}.badge" value="{{badge}}" placeholder="{{localize 'DLSHOP.BadgeExample'}}" maxlength="12">
         <input type="text" name="wares.{{id}}.rank" value="{{rank}}" placeholder="{{localize 'DLSHOP.RankExample'}}" maxlength="4">
+        <select name="wares.{{id}}.minLevel" class="dlshop-level-select" {{disabled (not levelOptions.length)}}>
+          {{selectOptions levelOptions selected=minLevel blank=(localize "DLSHOP.Levels.Everyone")}}
+        </select>
         <span class="dlshop-row-buttons">
+          {{#if levelOptions.length}}
+          <button type="button" class="icon {{#if exactPrices}}active{{/if}}" data-action="warePrices"
+                  data-tooltip="{{#if exactPrices}}{{localize 'DLSHOP.Levels.PricesSet' n=exactPrices}}{{else}}{{localize 'DLSHOP.Levels.Prices'}}{{/if}}"><i class="fa-solid fa-tags"></i></button>
+          {{/if}}
           <button type="button" class="icon" data-action="viewWare" data-tooltip="DLSHOP.ViewSource"><i class="fa-solid fa-file-lines"></i></button>
           <button type="button" class="icon danger" data-action="removeWare" data-tooltip="DLSHOP.Remove"><i class="fa-solid fa-trash"></i></button>
         </span>
@@ -197,6 +208,85 @@
       <div class="dlshop-dropzone"><i class="fa-solid fa-hand-pointer"></i> {{localize "DLSHOP.DropWants"}}</div>
     </div>
     <button type="button" class="dlshop-add" data-action="addWant"><i class="fa-solid fa-plus"></i> {{localize "DLSHOP.AddWant"}}</button>
+  </section>
+
+  {{!-- Merchant levels --}}
+  <section class="dlshop-pane {{#if (eq tab 'levels')}}active{{/if}}">
+    <p class="hint">{{localize "DLSHOP.Levels.Hint"}}</p>
+    {{#if levels.length}}
+    <div class="dlshop-table levels">
+      <div class="dlshop-table-head">
+        <span>#</span>
+        <span>{{localize "DLSHOP.Levels.Name"}}</span>
+        <span data-tooltip="DLSHOP.Levels.DiscountHint">{{localize "DLSHOP.Levels.DiscountCol"}}</span>
+        <span data-tooltip="DLSHOP.Levels.SellBonusHint">{{localize "DLSHOP.Levels.SellBonusCol"}}</span>
+        <span>{{localize "DLSHOP.Levels.OpensCol"}}</span>
+        <span></span>
+      </div>
+      {{#each levels}}
+      <div class="dlshop-table-row" data-level-id="{{id}}">
+        <span class="dlshop-level-number">{{number}}</span>
+        <input type="text" name="levels.{{id}}.name" value="{{name}}" placeholder="{{localize 'DLSHOP.Levels.NamePlaceholder'}}">
+        <input type="number" name="levels.{{id}}.discount" value="{{discount}}" min="-1000" max="100" step="1">
+        <input type="number" name="levels.{{id}}.sellBonus" value="{{sellBonus}}" min="-100" max="1000" step="1">
+        <span class="dlshop-level-opens">{{opens}}</span>
+        <span class="dlshop-row-buttons">
+          <button type="button" class="icon" data-action="levelMove" data-by="-1" {{disabled first}} data-tooltip="DLSHOP.Levels.Lower"><i class="fa-solid fa-arrow-up"></i></button>
+          <button type="button" class="icon" data-action="levelMove" data-by="1" {{disabled last}} data-tooltip="DLSHOP.Levels.Higher"><i class="fa-solid fa-arrow-down"></i></button>
+          <button type="button" class="icon danger" data-action="levelRemove" data-tooltip="DLSHOP.Remove"><i class="fa-solid fa-trash"></i></button>
+        </span>
+      </div>
+      {{/each}}
+    </div>
+    <button type="button" class="dlshop-add" data-action="levelAdd"><i class="fa-solid fa-plus"></i> {{localize "DLSHOP.Levels.Add"}}</button>
+
+    <fieldset>
+      <legend>{{localize "DLSHOP.Levels.Standing"}}</legend>
+      <p class="hint">{{localize "DLSHOP.Levels.StandingHint"}}</p>
+      <div class="form-group">
+        <label>{{localize "DLSHOP.Levels.Default"}}</label>
+        <select name="standing.default">{{selectOptions levelOptions selected=shop.standing.default}}</select>
+      </div>
+      <div class="form-group">
+        <label>{{localize "DLSHOP.Levels.ShowLocked"}}</label>
+        <input type="checkbox" name="showLocked" {{checked shop.showLocked}}>
+        <p class="hint">{{localize "DLSHOP.Levels.ShowLockedHint"}}</p>
+      </div>
+
+      <h4 class="dlshop-standing-title"><i class="fa-solid fa-people-group"></i> {{localize "DLSHOP.Levels.Groups"}}</h4>
+      {{#if standingGroups.length}}
+      <div class="dlshop-standing-list">
+        {{#each standingGroups}}
+        <div class="dlshop-standing-row">
+          <i class="fa-solid fa-people-group"></i>
+          <span class="name">{{name}} <small>{{localize "DLSHOP.Levels.Members" n=count}}</small></span>
+          <select name="standing.groups.{{id}}">{{selectOptions @root.levelOptions selected=value blank=(localize "DLSHOP.Levels.NotSet")}}</select>
+        </div>
+        {{/each}}
+      </div>
+      {{else}}
+      <p class="hint">{{#if hasGroupSystem}}{{localize "DLSHOP.Levels.NoGroups"}}{{else}}{{localize "DLSHOP.Levels.NoGroupSystem"}}{{/if}}</p>
+      {{/if}}
+
+      <h4 class="dlshop-standing-title"><i class="fa-solid fa-user"></i> {{localize "DLSHOP.Levels.Actors"}}</h4>
+      {{#if standingActors.length}}
+      <div class="dlshop-standing-list">
+        {{#each standingActors}}
+        <div class="dlshop-standing-row">
+          <img src="{{img}}" alt="">
+          <span class="name">{{name}}{{#if player}} <i class="fa-solid fa-user-check" data-tooltip="DLSHOP.Levels.PlayerOwned"></i>{{/if}} <small>{{effective}}</small></span>
+          <select name="standing.actors.{{id}}">{{selectOptions @root.levelOptions selected=value blank=(localize "DLSHOP.Levels.ByGroup")}}</select>
+        </div>
+        {{/each}}
+      </div>
+      {{else}}
+      <p class="hint">{{localize "DLSHOP.Levels.NoActors"}}</p>
+      {{/if}}
+    </fieldset>
+    {{else}}
+    <p class="dlshop-empty">{{localize "DLSHOP.Levels.None"}}</p>
+    <button type="button" class="dlshop-add" data-action="levelAdd"><i class="fa-solid fa-plus"></i> {{localize "DLSHOP.Levels.Start"}}</button>
+    {{/if}}
   </section>
 
   {{!-- History --}}

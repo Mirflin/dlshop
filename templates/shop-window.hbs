@@ -31,6 +31,21 @@
   <section class="dlshop-desc">{{{description}}}</section>
   {{/if}}
 
+  {{#if standing}}
+  <section class="dlshop-standing">
+    <span class="dlshop-standing-badge" data-tooltip="{{localize 'DLSHOP.Levels.YourLevel'}}">
+      <i class="fa-solid fa-handshake"></i> {{standing.name}}
+      <small>{{standing.number}} / {{standing.count}}</small>
+    </span>
+    {{#if standing.perks}}<span class="dlshop-standing-perks">{{standing.perks}}</span>{{/if}}
+    {{#if standing.next}}
+    <span class="dlshop-standing-next">
+      {{localize "DLSHOP.Levels.Next" name=standing.next.name}}{{#if standing.next.perks}}: {{standing.next.perks}}{{/if}}{{#if standing.next.opens}} · {{localize "DLSHOP.Levels.Opens" n=standing.next.opens}}{{/if}}
+    </span>
+    {{/if}}
+  </section>
+  {{/if}}
+
   <nav class="dlshop-tabs">
     <button type="button" class="{{#if (eq tab 'buy')}}active{{/if}}" data-action="shopTab" data-tab="buy">
       <i class="fa-solid fa-scale-balanced"></i> {{localize "DLSHOP.TabBuy"}}
@@ -50,26 +65,30 @@
   <ol class="dlshop-list" data-tab-list="{{tab}}">
     {{#if (eq tab "buy")}}
       {{#each wares}}
-      <li class="dlshop-row {{#if soldOut}}sold-out{{/if}} {{#unless enabled}}gm-hidden{{/unless}}" data-id="{{id}}" data-name="{{name}}" data-price="{{price}}">
+      <li class="dlshop-row {{#if soldOut}}sold-out{{/if}} {{#if locked}}locked{{/if}} {{#unless enabled}}gm-hidden{{/unless}}" data-id="{{id}}" data-name="{{name}}" data-price="{{price}}">
         <div class="dlshop-icon-wrap">
           <img class="dlshop-icon" src="{{img}}" alt="" {{#if tooltip}}data-tooltip-html="{{tooltip}}"{{/if}}>
           {{#if badge}}<span class="dlshop-badge">{{badge}}</span>{{/if}}
           {{#if rank}}<span class="dlshop-rank" data-rank="{{rank}}">{{rank}}</span>{{/if}}
+          {{#if locked}}<span class="dlshop-lock"><i class="fa-solid fa-lock"></i></span>{{/if}}
         </div>
         <div class="dlshop-name">
           <span {{#if tooltip}}data-tooltip-html="{{tooltip}}"{{/if}}>{{name}}</span>
           <small>
             {{#unless enabled}}<i class="fa-solid fa-eye-slash" data-tooltip="DLSHOP.HiddenWare"></i>{{/unless}}
-            {{stockText}}
+            {{#if locked}}<span class="dlshop-needs"><i class="fa-solid fa-lock"></i> {{localize "DLSHOP.Levels.Needs" level=needs}}</span>{{else}}{{stockText}}{{/if}}
           </small>
         </div>
-        <span class="dlshop-price {{#unless affordable}}dear{{/unless}}">{{dlshopCoins price}}</span>
+        <span class="dlshop-price-cell">
+          {{#if basePrice}}<s class="dlshop-old-price {{#unless cheaper}}markup{{/unless}}">{{dlshopCoins basePrice}}</s>{{/if}}
+          <span class="dlshop-price {{#unless affordable}}dear{{/unless}}">{{dlshopCoins price}}</span>
+        </span>
         <div class="dlshop-qty">
           <button type="button" data-action="step" data-step="-1">−</button>
           <input type="number" value="1" min="1" {{#if maxQty}}max="{{maxQty}}"{{/if}} step="1">
           <button type="button" data-action="step" data-step="1">+</button>
         </div>
-        <button type="button" class="dlshop-deal" data-action="buy" {{disabled (or soldOut (not @root.actor))}}>{{localize "DLSHOP.Buy"}}</button>
+        <button type="button" class="dlshop-deal" data-action="buy" {{disabled (or soldOut locked (not @root.actor))}}>{{#if locked}}<i class="fa-solid fa-lock"></i>{{else}}{{localize "DLSHOP.Buy"}}{{/if}}</button>
       </li>
       {{else}}
       <li class="dlshop-empty">{{localize "DLSHOP.NoWares"}}</li>

@@ -710,7 +710,8 @@
 }
 .dlshop-table.drag-over { outline: 2px dashed var(--dl-accent); outline-offset: 2px; }
 /* Item | Price (3 coins) | Qty | Infinite | Enabled | Badge | Rank | buttons */
-.dlshop-table.stock { grid-template-columns: minmax(9rem, 1fr) auto 4rem auto auto 4.5rem 3.5rem auto; }
+.dlshop-table.stock { grid-template-columns: minmax(9rem, 1fr) auto 4rem auto auto 4.5rem 3.5rem minmax(6rem, 8rem) auto; }
+.dlshop-table.levels { grid-template-columns: 2rem minmax(9rem, 1fr) 5.5rem 5.5rem 4rem auto; }
 /* When | Type | Item | Qty | Total | Customer */
 .dlshop-table.history { grid-template-columns: auto auto minmax(8rem, 1fr) auto auto auto; }
 /* Item | Pays (3 coins) | buttons */
@@ -1275,3 +1276,89 @@
 /* Actors sidebar buttons */
 .dlshop-dir-buttons { display: flex; gap: 4px; flex: 0 0 100%; }
 .dlshop-dir-buttons button { flex: 1; }
+
+/* -------------------------------------------- */
+/*  Merchant levels                             */
+/* -------------------------------------------- */
+
+/* Manager: the level column, the levels table, who is at which level. */
+.dlshop-table-row select.dlshop-level-select { width: 100%; height: 30px; background: var(--dl-bg); }
+.dlshop .window-content .dlshop-row-buttons button.icon.active { color: var(--dl-accent); border-color: var(--dl-accent); }
+.dlshop-level-number { font-family: var(--dl-font-title); font-size: 1.1rem; color: var(--dl-accent); text-align: center; }
+.dlshop-level-opens { text-align: center; color: var(--dl-muted); }
+.dlshop-standing-title {
+  margin: 0.8rem 0 0.3rem;
+  font-family: var(--dl-font-title);
+  font-size: 1rem;
+  color: var(--dl-text);
+  border: none;
+}
+.dlshop-standing-title i { color: var(--dl-accent); margin-right: 0.3rem; }
+.dlshop-standing-list { display: flex; flex-direction: column; gap: 4px; }
+.dlshop-standing-row {
+  display: grid;
+  grid-template-columns: 28px 1fr minmax(10rem, 14rem);
+  align-items: center;
+  gap: 0.6rem;
+  padding: 3px 6px;
+  background: var(--dl-panel);
+  border: 1px solid var(--dl-border);
+  border-radius: 4px;
+}
+.dlshop-standing-row > img { width: 28px; height: 28px; object-fit: cover; border: 1px solid var(--dl-border); border-radius: 3px; }
+.dlshop-standing-row > i { justify-self: center; color: var(--dl-accent); }
+.dlshop-standing-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlshop-standing-row .name small { margin-left: 0.4rem; color: var(--dl-muted); font-style: italic; }
+.dlshop-standing-row .name .fa-user-check { color: var(--dl-accent); font-size: 0.8em; }
+.dlshop-standing-row select { width: 100%; background: var(--dl-bg); }
+
+/* Exact prices per level (dialog). */
+.dlshop-level-prices .dlshop-level-price {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--dl-border);
+}
+.dlshop-level-prices .dlshop-level-price small { color: var(--dl-muted); }
+.dlshop-level-prices .dlshop-price-inputs input.coin::placeholder { color: var(--dl-muted); opacity: 0.8; }
+
+/* Shop window: the customer's level, discounted and locked wares. */
+.dlshop-standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  margin: 0 1rem 0.4rem 1.2rem;
+  padding: 0.35rem 0.7rem;
+  background: var(--dl-panel);
+  border: 1px solid var(--dl-border);
+  border-left: 3px solid var(--dl-accent);
+  border-radius: 4px;
+}
+.dlshop-standing-badge {
+  font-family: var(--dl-font-title);
+  font-size: 1.1rem;
+  color: var(--dl-accent);
+}
+.dlshop-standing-badge small { margin-left: 0.3rem; font-size: 0.75rem; color: var(--dl-muted); }
+.dlshop-standing-perks { color: var(--dl-text); }
+.dlshop-standing-next { margin-left: auto; color: var(--dl-muted); font-style: italic; font-size: 0.9em; }
+.dlshop-price-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; }
+.dlshop-old-price { opacity: 0.6; font-size: 0.85rem; text-decoration-color: var(--dl-danger); }
+.dlshop-old-price.markup { text-decoration-color: var(--dl-muted); }
+.dlshop-old-price[hidden] { display: none; }
+.dlshop-row.locked { opacity: 0.55; border-left-style: dotted; }
+.dlshop-row.locked .dlshop-icon { filter: grayscale(0.9); }
+.dlshop-lock {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 1.1rem;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+.dlshop-needs { color: var(--dl-danger); font-style: normal; }

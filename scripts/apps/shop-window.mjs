@@ -1,6 +1,9 @@
 import { MODULE_ID, TEMPLATES, t } from "../config.mjs";
 import { coinsHTML, denominations, getPurse, payFrom, totalCoins } from "../currency.mjs";
-import { getQuantity, getShop, isOutsideHours, sellPrice, stockWordKey } from "../store.mjs";
+import {
+  customerLevel, getQuantity, getShop, isOutsideHours, levelName, sellPrice, stockWordKey, wareNeeds, warePrice,
+  wareUnlocked
+} from "../store.mjs";
 import { requestBuy, requestSell } from "../transactions.mjs";
 import { isInactive } from "../pull.mjs";
 
@@ -81,23 +84,35 @@ export default class ShopWindow extends HandlebarsApplicationMixin(ApplicationV2
     const purse = actor ? getPurse(actor) : null;
     const isGM = game.user.isGM;
 
+    // The customer's merchant level: which wares are open, and their prices.
+    const standing = customerLevel(shop, actor);
     const wares = await Promise.all(shop.wares.filter(w => w.enabled || isGM).map(async w => {
       const desc = describe(w.data);
       const soldOut = !w.infinite && (w.quantity <= 0);
+      const locked = !wareUnlocked(shop, w, standing);
+      const price = warePrice(shop, w, standing);
       return {
         ...w,
+        price,
+        // The base price, struck through, when the level changes it.
+        basePrice: price !== w.price ? w.price : null,
+        cheaper: price < w.price,
+        locked,
+        needs: locked ? levelName(shop, wareNeeds(shop, w)) : "",
         soldOut,
         stockText: ShopWindow.#stockText(shop, w, soldOut, isGM),
         // With vague stock the exact count must not leak through the quantity picker's limit either.
         maxQty: (w.infinite || (shop.vagueStock && !isGM)) ? null : w.quantity,
-        affordable: !!purse && !!payFrom(purse, w.price),
+        affordable: !!purse && !!payFrom(purse, price),
         tooltip: desc ? await TextEditor.enrichHTML(desc, {secrets: false}) : ""
       };
     }));
+    // Locked wares: shown to customers with the level they need - or not at all.
+    const shown = (isGM || shop.showLocked) ? wares : wares.filter(w => !w.locked);
 
     const sellables = actor ? actor.items.contents
       .filter(item => !isInactive(item))
-      .map(item => ({item, price: sellPrice(shop, item)}))
+      .map(item => ({item, price: sellPrice(shop, item, standing)}))
       .filter(({price}) => price !== null)
       .map(({item, price}) => ({uuid: item.uuid, name: item.name, img: item.img, price, quantity: getQuantity(item)}))
       .sort((a, b) => a.name.localeCompare(b.name)) : [];
@@ -109,8 +124,9 @@ export default class ShopWindow extends HandlebarsApplicationMixin(ApplicationV2
       actor: actor ? {name: actor.name, img: actor.img} : null,
       purse: purse ? denominations().map(d => ({...d, n: purse[d.key]})) : [],
       wealth: purse ? totalCoins(purse) : 0,
-      wares,
+      wares: shown,
       sellables,
+      standing: standing ? ShopWindow.#standingContext(shop, standing) : null,
       tab: this.tab,
       filter: this.filter,
       isGM,
@@ -134,6 +150,23 @@ export default class ShopWindow extends HandlebarsApplicationMixin(ApplicationV2
       if ( ev.target.closest(".dlshop-qty") ) ShopWindow.#updateRowPrice(ev.target.closest(".dlshop-row"));
     });
     this.#playAudio();
+  }
+
+  /** The customer's level for the header: its name, what it gives, and the next one. */
+  static #standingContext(shop, standing) {
+    const perks = level => [
+      level.discount ? t(level.discount > 0 ? "Levels.Discount" : "Levels.Markup", {n: Math.abs(level.discount)}) : "",
+      level.sellBonus ? t("Levels.SellBonus", {n: level.sellBonus}) : ""
+    ].filter(Boolean).join(" · ");
+    const next = shop.levels[standing.index + 1] ?? null;
+    const opens = next ? shop.wares.filter(w => w.enabled && (w.minLevel === next.id)).length : 0;
+    return {
+      name: standing.name,
+      number: standing.index + 1,
+      count: shop.levels.length,
+      perks: perks(standing.level),
+      next: next ? {name: levelName(shop, next), perks: perks(next), opens} : null
+    };
   }
 
   /** How much of a ware is left, as the customer (or the GM) should see it. */
@@ -209,6 +242,9 @@ export default class ShopWindow extends HandlebarsApplicationMixin(ApplicationV2
     const qty = Math.clamp(Math.floor(Number(input.value)) || 1, 1, Number(input.max) || Infinity);
     const total = unit * qty;
     const price = row.querySelector(".dlshop-price");
+    // The struck base price is a unit price: it goes with one.
+    const old = row.querySelector(".dlshop-old-price");
+    if ( old ) old.hidden = qty > 1;
     price.innerHTML = coinsHTML(total)
       + (qty > 1 ? `<span class="dlshop-each">(${coinsHTML(unit)} ${t("Each")})</span>` : "");
     const wealth = row.closest("[data-wealth]")?.dataset.wealth;

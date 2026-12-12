@@ -1,6 +1,9 @@
 import { MODULE_ID, TEMPLATES, t } from "../config.mjs";
 import { denominations, splitCoins, totalCoins } from "../currency.mjs";
-import { defaultShop, deleteShop, getShop, getShops, isOutsideHours, itemSnapshot, saveShop, updateShop } from "../store.mjs";
+import {
+  actorGroups, customerLevel, defaultShop, deleteShop, getShop, getShops, isOutsideHours, itemSnapshot, levelName,
+  saveShop, updateShop, warePrice
+} from "../store.mjs";
 import { clearHistory, getHistory } from "../history.mjs";
 import ShopWindow from "./shop-window.mjs";
 
@@ -10,7 +13,7 @@ const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applicat
 function makeWare(item) {
   return {
     id: foundry.utils.randomID(), name: item.name, img: item.img, type: item.type, sourceUuid: item.uuid,
-    price: 0, quantity: 1, infinite: false, enabled: true, badge: "", rank: "",
+    price: 0, quantity: 1, infinite: false, enabled: true, badge: "", rank: "", minLevel: "", prices: {},
     data: itemSnapshot(item)
   };
 }
@@ -54,6 +57,10 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
       removeWare: ShopManager.#onRemoveWare,
       addWant: ShopManager.#onAddWant,
       removeWant: ShopManager.#onRemoveWant,
+      levelAdd: ShopManager.#onLevelAdd,
+      levelRemove: ShopManager.#onLevelRemove,
+      levelMove: ShopManager.#onLevelMove,
+      warePrices: ShopManager.#onWarePrices,
       clearHistory: ShopManager.#onClearHistory
     }
   };
@@ -76,7 +83,7 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
   /** @type {"list"|"shop"} */
   view = "list";
   shopId = null;
-  /** @type {"details"|"stock"|"buys"|"history"} */
+  /** @type {"details"|"stock"|"buys"|"levels"|"history"} */
   tab = "details";
 
   /* -------------------------------------------- */
@@ -110,10 +117,45 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
       keeperTaken: taken.has(shop.actorId),
       sellPercent: Math.round(shop.sellRatio * 100),
       volumePercent: Math.round(shop.volume * 100),
-      wares: shop.wares.map(w => ({...w, coins: splitCoins(w.price)})),
+      wares: shop.wares.map(w => ({
+        ...w,
+        coins: splitCoins(w.price),
+        levelOptions: shop.levels.map(l => ({value: l.id, label: levelName(shop, l)})),
+        exactPrices: Object.keys(w.prices ?? {}).filter(id => shop.levels.some(l => l.id === id)).length
+      })),
+      ...this.#levelsContext(shop),
       wants: shop.wants.map(w => ({...w, coins: splitCoins(w.price)})),
       outsideHours: isOutsideHours(shop),
       history: getHistory(shop.id).map(e => ({...e, when: new Date(e.time).toLocaleString()}))
+    };
+  }
+
+  /**
+   * The Levels tab: the shop's levels, and who is at which - the DogmaLiter groups, then the players'
+   * characters, the groups' members and anyone set already (each with the level it ends up at).
+   */
+  #levelsContext(shop) {
+    const levelOptions = shop.levels.map(l => ({value: l.id, label: levelName(shop, l)}));
+    const groups = actorGroups();
+    const inGroups = new Set(groups.flatMap(g => g.actorIds ?? []));
+    const actors = game.actors.contents
+      .filter(a => a.hasPlayerOwner || inGroups.has(a.id) || (a.id in shop.standing.actors))
+      .sort((a, b) => (b.hasPlayerOwner - a.hasPlayerOwner) || a.name.localeCompare(b.name))
+      .map(a => {
+        const standing = customerLevel(shop, a);
+        return {
+          id: a.id, name: a.name, img: a.img, player: a.hasPlayerOwner,
+          value: shop.standing.actors[a.id] ?? "",
+          effective: standing ? t(`Levels.From.${standing.source}`, {level: standing.name}) : ""
+        };
+      });
+    return {
+      levels: shop.levels.map((l, i) => ({...l, number: i + 1, first: i === 0, last: i === shop.levels.length - 1,
+        opens: shop.wares.filter(w => w.minLevel === l.id).length})),
+      levelOptions,
+      standingGroups: groups.map(g => ({id: g.id, name: g.name, count: (g.actorIds ?? []).length, value: shop.standing.groups[g.id] ?? ""})),
+      standingActors: actors,
+      hasGroupSystem: !!game.dogmaliter?.groups
     };
   }
 
@@ -167,6 +209,23 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
       }
       if ( "buyBack" in data ) shop.buyBack = !!data.buyBack;
       if ( "vagueStock" in data ) shop.vagueStock = !!data.vagueStock;
+      if ( "showLocked" in data ) shop.showLocked = !!data.showLocked;
+      for ( const level of shop.levels ) {
+        const row = data.levels?.[level.id];
+        if ( !row ) continue;
+        if ( "name" in row ) level.name = String(row.name ?? "").trim();
+        if ( "discount" in row ) level.discount = Math.clamp(Number(row.discount) || 0, -1000, 100);
+        if ( "sellBonus" in row ) level.sellBonus = Math.clamp(Number(row.sellBonus) || 0, -100, 1000);
+      }
+      if ( data.standing ) {
+        if ( "default" in data.standing ) shop.standing.default = String(data.standing.default ?? "");
+        for ( const list of ["actors", "groups"] ) {
+          for ( const [id, value] of Object.entries(data.standing[list] ?? {}) ) {
+            if ( value ) shop.standing[list][id] = String(value);
+            else delete shop.standing[list][id];
+          }
+        }
+      }
       if ( "range" in data ) shop.range = Math.max(0, Number(data.range) || 0);
       if ( "sellPercent" in data ) shop.sellRatio = Math.clamp(Number(data.sellPercent) || 0, 0, 1000) / 100;
       if ( "volumePercent" in data ) shop.volume = Math.clamp(Number(data.volumePercent) || 0, 0, 100) / 100;
@@ -179,6 +238,7 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
         if ( "quantity" in row ) ware.quantity = Math.max(0, Math.floor(Number(row.quantity)) || 0);
         ware.badge = String(row.badge ?? "").trim();
         ware.rank = String(row.rank ?? "").trim();
+        if ( "minLevel" in row ) ware.minLevel = String(row.minLevel ?? "");
       }
       for ( const want of shop.wants ) {
         const row = data.wants?.[want.id];
@@ -336,5 +396,108 @@ export default class ShopManager extends HandlebarsApplicationMixin(ApplicationV
   static async #onRemoveWant(event, target) {
     const id = target.closest("[data-id]").dataset.id;
     await updateShop(this.shopId, shop => { shop.wants = shop.wants.filter(w => w.id !== id); });
+  }
+
+  /* -------------------------------------------- */
+  /*  Merchant levels                             */
+  /* -------------------------------------------- */
+
+  /** A new level above the others (the first one: two, a plain first level and the new one). */
+  static async #onLevelAdd() {
+    await updateShop(this.shopId, shop => {
+      const make = n => ({id: foundry.utils.randomID(), name: t("Levels.NewName", {n}), discount: 0, sellBonus: 0});
+      if ( !shop.levels.length ) shop.levels.push(make(1));
+      const last = shop.levels.at(-1);
+      shop.levels.push({...make(shop.levels.length + 1), discount: Math.min(100, last.discount + 5), sellBonus: last.sellBonus + 5});
+    });
+  }
+
+  /** Remove a level: its wares open to everyone, who stood at it falls back to their groups or the default. */
+  static async #onLevelRemove(event, target) {
+    const id = target.closest("[data-level-id]").dataset.levelId;
+    const shop = getShop(this.shopId);
+    const level = shop?.levels.find(l => l.id === id);
+    if ( !level ) return;
+    const confirmed = await DialogV2.confirm({
+      window: {title: t("Levels.RemoveTitle")},
+      content: `<p>${t("Levels.RemoveConfirm", {level: foundry.utils.escapeHTML(levelName(shop, level))})}</p>`
+    });
+    if ( !confirmed ) return;
+    await updateShop(this.shopId, shop => {
+      shop.levels = shop.levels.filter(l => l.id !== id);
+      for ( const ware of shop.wares ) {
+        if ( ware.minLevel === id ) ware.minLevel = "";
+        delete ware.prices?.[id];
+      }
+      for ( const list of ["actors", "groups"] ) {
+        for ( const [key, value] of Object.entries(shop.standing[list]) ) if ( value === id ) delete shop.standing[list][key];
+      }
+      if ( shop.standing.default === id ) shop.standing.default = "";
+      // One level left is no levels at all.
+      if ( shop.levels.length < 2 ) {
+        shop.levels = [];
+        for ( const ware of shop.wares ) Object.assign(ware, {minLevel: "", prices: {}});
+        shop.standing = {default: "", actors: {}, groups: {}};
+      }
+    });
+  }
+
+  static async #onLevelMove(event, target) {
+    const id = target.closest("[data-level-id]").dataset.levelId;
+    const by = Number(target.dataset.by);
+    await updateShop(this.shopId, shop => {
+      const from = shop.levels.findIndex(l => l.id === id);
+      const to = from + by;
+      if ( (from < 0) || (to < 0) || (to >= shop.levels.length) ) return false;
+      [shop.levels[from], shop.levels[to]] = [shop.levels[to], shop.levels[from]];
+    });
+  }
+
+  /** A ware's exact price at each level (empty: the base price with the level's discount). */
+  static async #onWarePrices(event, target) {
+    const shop = getShop(this.shopId);
+    const ware = shop?.wares.find(w => w.id === target.closest("[data-id]").dataset.id);
+    if ( !ware || !shop.levels.length ) return;
+    const coins = denominations();
+    const esc = foundry.utils.escapeHTML;
+    const rows = shop.levels.map(level => {
+      const exact = ware.prices?.[level.id];
+      const set = Number.isFinite(Number(exact)) && (exact !== null) && (exact !== "");
+      const split = set ? splitCoins(exact) : {};
+      const auto = warePrice(shop, {...ware, prices: {}}, {level});
+      const inputs = coins.map(d => `<input type="number" class="coin ${d.key}" name="${level.id}.${d.key}" min="0" step="1"
+        value="${set ? split[d.key] : ""}" placeholder="${splitCoins(auto)[d.key]}" data-tooltip="${esc(d.name)}" aria-label="${esc(d.name)}">`).join("");
+      return `<div class="dlshop-level-price">
+        <span class="name">${esc(levelName(shop, level))}${level.discount ? ` <small>(${level.discount > 0 ? "−" : "+"}${Math.abs(level.discount)}%)</small>` : ""}</span>
+        <span class="dlshop-price-inputs">${inputs}</span>
+      </div>`;
+    }).join("");
+    const answer = await DialogV2.wait({
+      window: {title: t("Levels.PricesTitle", {item: ware.name}), icon: "fa-solid fa-tags"},
+      classes: [MODULE_ID, "dlshop-level-prices"],
+      position: {width: 460},
+      content: `<p class="hint">${t("Levels.PricesHint")}</p>${rows}`,
+      buttons: [
+        {action: "save", label: "DLSHOP.Levels.PricesSave", icon: "fa-solid fa-floppy-disk", default: true,
+          callback: (e, button) => {
+            const out = {};
+            for ( const level of shop.levels ) {
+              const values = coins.map(d => button.form.elements[`${level.id}.${d.key}`]?.value ?? "");
+              if ( values.every(v => v.trim() === "") ) continue;
+              out[level.id] = totalCoins(Object.fromEntries(coins.map((d, i) => [d.key, values[i]])));
+            }
+            return out;
+          }},
+        {action: "reset", label: "DLSHOP.Levels.PricesReset", icon: "fa-solid fa-rotate-left", callback: () => ({})},
+        {action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark"}
+      ],
+      rejectClose: false
+    });
+    if ( !answer || (typeof answer !== "object") ) return;
+    await updateShop(this.shopId, s => {
+      const w = s.wares.find(w => w.id === ware.id);
+      if ( !w ) return false;
+      w.prices = answer;
+    });
   }
 }

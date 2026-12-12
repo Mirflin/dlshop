@@ -17,6 +17,9 @@ import { MODULE_ID } from "./config.mjs";
  * @property {boolean} enabled     Disabled wares are hidden from customers.
  * @property {string} badge       Short label shown on the ware, e.g. "NEW".
  * @property {string} rank        Item grade shown on the ware, e.g. "S".
+ * @property {string} minLevel    The merchant level (its id) the ware opens at; "" for everyone.
+ * @property {Record<string, number>} prices  Exact prices at some levels (level id -> price); the
+ *                                rest is the base price with the level's discount.
  * @property {object} data        Item source data used to create the purchased item.
  *
  * @typedef ShopWant      An item the shop is willing to buy (matched by name).
@@ -24,6 +27,18 @@ import { MODULE_ID } from "./config.mjs";
  * @property {string} name
  * @property {string} img
  * @property {number} price       In the smallest coin.
+ *
+ * @typedef ShopLevel     A merchant level: how well the shopkeeper knows the customer. Lowest first.
+ * @property {string} id
+ * @property {string} name        "Stranger", "Regular", "Friend"...
+ * @property {number} discount    Percent off every ware's base price (negative: a markup).
+ * @property {number} sellBonus   Percent more the shop pays for what it buys.
+ *
+ * @typedef ShopStanding  Who is at which level (level ids).
+ * @property {string} default     Everyone not set otherwise; "" for the first level.
+ * @property {Record<string, string>} actors  Actor id -> level id; wins over the groups.
+ * @property {Record<string, string>} groups  DogmaLiter group id -> level id; the highest of the
+ *                                customer's groups counts.
  */
 
 /** Default values for a new shop. */
@@ -47,6 +62,11 @@ export function defaultShop() {
     // Show customers a phrase ("A few left") instead of the exact stock count.
     vagueStock: false,
     sellRatio: 0.5,
+    // Merchant levels (none: every customer is treated alike).
+    levels: [],
+    standing: {default: "", actors: {}, groups: {}},
+    // Customers see the wares of higher levels, locked, with the level they need.
+    showLocked: true,
     wares: [],
     wants: []
   };
@@ -56,11 +76,94 @@ export function defaultShop() {
 function normalize(stored) {
   const shop = foundry.utils.mergeObject(defaultShop(), stored);
   shop.wares = shop.wares.map(w => ({
-    badge: "", rank: "", enabled: true, sourceUuid: "", ...w,
+    badge: "", rank: "", enabled: true, sourceUuid: "", minLevel: "", ...w,
+    prices: (w.prices && (typeof w.prices === "object")) ? w.prices : {},
     infinite: w.infinite ?? (w.quantity < 0),
     quantity: Math.max(0, Number(w.quantity) || 0)
   }));
+  shop.levels = (Array.isArray(shop.levels) ? shop.levels : []).filter(l => l?.id).map(l => ({
+    id: l.id,
+    name: String(l.name ?? ""),
+    discount: Math.clamp(Number(l.discount) || 0, -1000, 100),
+    sellBonus: Math.clamp(Number(l.sellBonus) || 0, -100, 1000)
+  }));
+  const standing = shop.standing ?? {};
+  shop.standing = {
+    default: String(standing.default ?? ""),
+    actors: (standing.actors && (typeof standing.actors === "object")) ? standing.actors : {},
+    groups: (standing.groups && (typeof standing.groups === "object")) ? standing.groups : {}
+  };
   return shop;
+}
+
+/* -------------------------------------------- */
+/*  Merchant levels                             */
+/* -------------------------------------------- */
+
+/** A level's name, or "Level 2" when it has none. */
+export function levelName(shop, level) {
+  const index = shop.levels.indexOf(level);
+  return level?.name?.trim() || game.i18n.format("DLSHOP.Levels.Numbered", {n: index + 1});
+}
+
+/** Where a level (by id) stands: 0 for the first; -1 for none or one that is gone. */
+export function levelIndex(shop, levelId) {
+  return shop.levels.findIndex(l => l.id === levelId);
+}
+
+/**
+ * The DogmaLiter groups of characters ({id, name, actorIds}), when the world runs that system;
+ * none otherwise.
+ */
+export function actorGroups() {
+  try {
+    return game.dogmaliter?.groups?.getGroups?.() ?? [];
+  }
+  catch {
+    return [];
+  }
+}
+
+/**
+ * The level a customer has with a shop: set for the actor itself, else the highest of its groups',
+ * else the shop's default, else the first. Null for a shop without levels.
+ * @param {object} shop
+ * @param {Actor|null} actor
+ * @returns {{index: number, level: ShopLevel, name: string, source: "actor"|"group"|"default"}|null}
+ */
+export function customerLevel(shop, actor) {
+  if ( !shop.levels.length ) return null;
+  const make = (index, source) => ({index, level: shop.levels[index], name: levelName(shop, shop.levels[index]), source});
+  const id = actor?.id;
+  const own = id ? levelIndex(shop, shop.standing.actors[id]) : -1;
+  if ( own >= 0 ) return make(own, "actor");
+  const fromGroups = actorGroups()
+    .filter(g => id && (g.actorIds ?? []).includes(id))
+    .map(g => levelIndex(shop, shop.standing.groups[g.id]))
+    .filter(i => i >= 0);
+  if ( fromGroups.length ) return make(Math.max(...fromGroups), "group");
+  return make(Math.max(0, levelIndex(shop, shop.standing.default)), "default");
+}
+
+/** Is a ware open at this level? (A shop without levels: always.) */
+export function wareUnlocked(shop, ware, standing) {
+  if ( !standing || !ware.minLevel ) return true;
+  const needed = levelIndex(shop, ware.minLevel);
+  return (needed < 0) || (standing.index >= needed);
+}
+
+/** The level a locked ware needs, or null. */
+export function wareNeeds(shop, ware) {
+  const index = levelIndex(shop, ware.minLevel);
+  return index >= 0 ? shop.levels[index] : null;
+}
+
+/** What one unit of a ware costs at a level: its exact price there, or the base price less the level's discount. */
+export function warePrice(shop, ware, standing) {
+  if ( !standing ) return ware.price;
+  const exact = ware.prices?.[standing.level.id];
+  if ( Number.isFinite(Number(exact)) && (exact !== "") && (exact !== null) ) return Math.max(0, Math.floor(Number(exact)));
+  return Math.max(0, Math.round(ware.price * (100 - standing.level.discount) / 100));
 }
 
 /* -------------------------------------------- */
@@ -204,13 +307,17 @@ export function itemSnapshot(item) {
 
 const norm = s => String(s ?? "").trim().toLowerCase();
 
-/** What will this shop pay for one unit of the given owned item? Returns null if it won't buy it. */
-export function sellPrice(shop, item) {
+/**
+ * What will this shop pay for one unit of the given owned item? Returns null if it won't buy it.
+ * At a merchant level (`standing`), the level's sell bonus is added.
+ */
+export function sellPrice(shop, item, standing=null) {
+  const bonus = price => (standing ? Math.max(0, Math.floor(price * (100 + standing.level.sellBonus) / 100)) : price);
   const want = shop.wants.find(w => norm(w.name) === norm(item.name));
-  if ( want ) return want.price;
+  if ( want ) return bonus(want.price);
   if ( shop.buyBack ) {
     const ware = shop.wares.find(w => norm(w.name) === norm(item.name));
-    if ( ware ) return Math.floor(ware.price * shop.sellRatio);
+    if ( ware ) return bonus(Math.floor(ware.price * shop.sellRatio));
   }
   return null;
 }
